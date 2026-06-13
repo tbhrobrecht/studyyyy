@@ -7,6 +7,18 @@ import glob
 import csv
 from datetime import datetime
 
+def _parse_int(value, default=0):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+def _parse_float(value, default=2.5):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
 def detect_deck_format(filepath):
     """Detect whether a deck is vocabulary or MCQ format"""
     try:
@@ -24,7 +36,7 @@ def detect_deck_format(filepath):
                 return 'vocabulary'
             else:
                 return 'unknown'
-    except:
+    except (OSError, csv.Error, UnicodeError):
         return 'unknown'
 
 def list_all_decks():
@@ -59,8 +71,8 @@ def list_all_decks():
                 continue
                 
             card_count = len(cards)
-            avg_ease = sum(float(card.get('ease', 2.5)) for card in cards) / card_count
-            avg_reps = sum(int(card.get('repetitions', 0)) for card in cards) / card_count
+            avg_ease = sum(_parse_float(card.get('ease')) for card in cards) / card_count
+            avg_reps = sum(_parse_int(card.get('repetitions')) for card in cards) / card_count
             
             # Get file modification time
             mod_time = datetime.fromtimestamp(os.path.getmtime(deck_path))
@@ -133,15 +145,15 @@ def deck_progress_report(deck_name):
         if not cards:
             print("No cards in this deck!")
             return
-            
+
         # Statistics
         total_cards = len(cards)
-        new_cards = sum(1 for card in cards if int(card.get('repetitions', 0)) == 0)
-        learning_cards = sum(1 for card in cards if 0 < int(card.get('repetitions', 0)) < 3)
-        mature_cards = sum(1 for card in cards if int(card.get('repetitions', 0)) >= 3)
-        
-        avg_ease = sum(float(card.get('ease', 2.5)) for card in cards) / total_cards
-        
+        new_cards = sum(1 for card in cards if _parse_int(card.get('repetitions')) == 0)
+        learning_cards = sum(1 for card in cards if 0 < _parse_int(card.get('repetitions')) < 3)
+        mature_cards = sum(1 for card in cards if _parse_int(card.get('repetitions')) >= 3)
+
+        avg_ease = sum(_parse_float(card.get('ease')) for card in cards) / total_cards
+
         print(f"Total Cards: {total_cards}")
         print(f"New Cards: {new_cards} ({new_cards/total_cards*100:.1f}%)")
         print(f"Learning Cards: {learning_cards} ({learning_cards/total_cards*100:.1f}%)")
@@ -149,12 +161,13 @@ def deck_progress_report(deck_name):
         print(f"Average Ease: {avg_ease:.2f}")
         
         # Show most difficult cards
-        difficult_cards = sorted(cards, key=lambda x: float(x.get('ease', 2.5)))[:5]
+        difficult_cards = sorted(cards, key=lambda x: _parse_float(x.get('ease')))[:5]
         print(f"\nMost Difficult Cards:")
         for i, card in enumerate(difficult_cards, 1):
-            ease = float(card.get('ease', 2.5))
-            reps = int(card.get('repetitions', 0))
-            print(f"{i}. {card.get('term', 'N/A')} (ease: {ease:.2f}, reps: {reps})")
+            ease = _parse_float(card.get('ease'))
+            reps = _parse_int(card.get('repetitions'))
+            label = card.get('term') or card.get('question') or 'N/A'
+            print(f"{i}. {label} (ease: {ease:.2f}, reps: {reps})")
             
     except Exception as e:
         print(f"Error reading deck: {e}")

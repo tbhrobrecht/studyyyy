@@ -1,11 +1,9 @@
-from datetime import datetime, timedelta
 import csv
 import time
 from flashcard import Flashcard
 import msvcrt
 import random
 import difflib
-import sys
 
 from question_handlers import (
     Colors, safe_print,
@@ -18,6 +16,20 @@ class LearnSimulator:
         self.filepath = filepath
         self.session_stats = []  # Track statistics for each set
         self.previous_stage_distribution = None  # Track changes in stage distribution
+
+    @staticmethod
+    def _parse_int(value, default):
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return default
+
+    @staticmethod
+    def _parse_float(value, default):
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return default
 
     @classmethod
     def load_deck(cls, filepath):
@@ -42,9 +54,9 @@ class LearnSimulator:
                             option_d=row['option_d'],
                             correct_answer=row['correct_answer'],
                             explanation=row.get('explanation', ''),
-                            ease=float(row.get('ease', 2.5)),
-                            interval=1,  # Default interval since we're removing this from CSV
-                            repetitions=int(row.get('repetitions', 0)),
+                            ease=cls._parse_float(row.get('ease'), 2.5),
+                            interval=cls._parse_int(row.get('interval'), 1),
+                            repetitions=cls._parse_int(row.get('repetitions'), 0),
                             last_review=row.get('last_review')
                         ))
                     else:
@@ -54,40 +66,102 @@ class LearnSimulator:
                         cards.append(Flashcard(
                             term=row['term'],
                             definition=row['definition'],
-                            ease=float(row.get('ease', 2.5)),
-                            interval=1,  # Default interval since we're removing this from CSV
-                            repetitions=int(row.get('repetitions', 0)),
+                            ease=cls._parse_float(row.get('ease'), 2.5),
+                            interval=cls._parse_int(row.get('interval'), 1),
+                            repetitions=cls._parse_int(row.get('repetitions'), 0),
                             last_review=row.get('last_review'),
                             formula=formula  # Add formula support
                         ))
-        except FileNotFoundError:
-            print(f"File not found: {filepath}")
-            exit(1)
+        except FileNotFoundError as exc:
+            raise FileNotFoundError(f"Deck file not found: {filepath}") from exc
         return cls(cards, filepath)
 
     def save_deck(self, filepath):
         with open(filepath, 'w', newline='', encoding='utf-8') as f:
             # Determine format based on first card
             if self.cards and self.cards[0].card_type == 'mcq':
-                fieldnames = ['question', 'option_a', 'option_b', 'option_c', 'option_d', 'correct_answer', 'explanation', 'ease', 'repetitions', 'last_review']
+                fieldnames = [
+                    'question', 'option_a', 'option_b', 'option_c',
+                    'option_d', 'correct_answer', 'explanation', 'ease',
+                    'interval', 'repetitions', 'last_review'
+                ]
             else:
                 # Check if any cards have formulas to determine fieldnames
                 has_formulas = any(hasattr(card, 'formula') and card.formula for card in self.cards)
-                
+
                 if has_formulas:
-                    fieldnames = ['term', 'definition', 'formula', 'ease', 'repetitions', 'last_review']
+                    fieldnames = [
+                        'term', 'definition', 'formula', 'ease', 'interval',
+                        'repetitions', 'last_review'
+                    ]
                 else:
-                    fieldnames = ['term', 'definition', 'ease', 'repetitions', 'last_review']
+                    fieldnames = [
+                        'term', 'definition', 'ease', 'interval',
+                        'repetitions', 'last_review'
+                    ]
                 
             writer = csv.DictWriter(f, fieldnames=fieldnames)
             writer.writeheader()
             for card in self.cards:
                 writer.writerow(card.to_dict())
 
-    @property
-    def flashcards(self):
-        """Alias for cards to maintain compatibility with quiz methods"""
-        return self.cards
+    @staticmethod
+    def _build_initial_review_set(all_cards, start_index=0, carry_forward_cards=None, set_size=7):
+        """Build the phase-one set: up to set_size cards, then the same cards repeated."""
+        carry_forward_cards = list(carry_forward_cards or [])
+        new_cards = []
+
+        for card in carry_forward_cards[:set_size]:
+            if card not in new_cards:
+                new_cards.append(card)
+
+        remaining_carry_forward = carry_forward_cards[set_size:]
+        index = start_index
+        while len(new_cards) < set_size and index < len(all_cards):
+            card = all_cards[index]
+            index += 1
+            if card not in new_cards:
+                new_cards.append(card)
+
+        return new_cards + new_cards, new_cards, index, remaining_carry_forward
+
+    @staticmethod
+    def _cards_for_retry(incorrect_cards, eligible_cards):
+        """Return unique incorrect cards from the current source set."""
+        retry_cards = []
+        for card in incorrect_cards:
+            if card in eligible_cards and card not in retry_cards:
+                retry_cards.append(card)
+        return retry_cards
+
+    def _build_randomized_review_set(self, recently_practiced, review_size=7, hard_size=8):
+        """Build a phase-two mixed set from unpracticed and hardest cards."""
+        hardest_cards = sorted(self.cards, key=lambda c: c.ease)[:hard_size]
+        remaining_candidates = [c for c in self.cards if c not in hardest_cards]
+
+        if not remaining_candidates:
+            return hardest_cards, hardest_cards
+
+        unpracticed = [c for c in remaining_candidates if c not in recently_practiced]
+        if len(unpracticed) >= review_size:
+            random.shuffle(unpracticed)
+            selected = unpracticed[:review_size]
+        elif unpracticed:
+            practiced = [c for c in remaining_candidates if c in recently_practiced]
+            random.shuffle(practiced)
+            needed = review_size - len(unpracticed)
+            selected = unpracticed + practiced[:needed]
+        else:
+            recently_practiced.clear()
+            random.shuffle(remaining_candidates)
+            selected = remaining_candidates[:review_size]
+
+        current_set = []
+        for card in selected + hardest_cards:
+            if card not in current_set:
+                current_set.append(card)
+
+        return current_set, hardest_cards
 
     def _calculate_set_statistics(self, set_cards, correct_count, incorrect_count, hint_count=0):
         """Calculate statistics for a completed set"""
@@ -292,45 +366,27 @@ class LearnSimulator:
             carry_forward_cards = []  # Cards that were answered incorrectly
 
             while current_set_start < len(all_cards) or carry_forward_cards:
-                # Build list of 7 cards for this set
-                new_cards = []
-                
-                # First, add any carry-forward cards (up to 7)
-                for card in carry_forward_cards[:7]:
-                    new_cards.append(card)
-                carry_forward_cards = carry_forward_cards[7:]  # Remove used cards
-                
-                # Fill remaining slots with new cards from all_cards
-                if len(new_cards) < 7 and current_set_start < len(all_cards):
-                    remaining_cards = all_cards[current_set_start:]
-                    for card in remaining_cards:
-                        if len(new_cards) < 7:
-                            new_cards.append(card)
-                            current_set_start += 1
-                        else:
-                            break
+                current_set, new_cards, current_set_start, carry_forward_cards = (
+                    self._build_initial_review_set(
+                        all_cards, current_set_start, carry_forward_cards
+                    )
+                )
 
                 if not new_cards:
                     break
 
-                # Create the set: 7 terms + same 7 terms again
-                current_set = new_cards + new_cards  # Duplicate the 7 terms
-                
                 print(f"Set: {len(new_cards)} terms + {len(new_cards)} repeats = {len(current_set)} total")
 
                 # Study the set and track which cards were answered incorrectly
                 set_results = self._study_card_set_with_tracking(current_set, shuffle_questions)
                 if set_results is None:  # User pressed ESC
                     return
-                
-                set_completed_cards, incorrect_cards = set_results
-                
+
+                _completed_cards, incorrect_cards = set_results
+
                 # Add incorrect cards to carry_forward for next set
                 # Only add unique cards (avoid duplicates from the repeated portion)
-                unique_incorrect = []
-                for card in incorrect_cards:
-                    if card not in unique_incorrect and card in new_cards:
-                        unique_incorrect.append(card)
+                unique_incorrect = self._cards_for_retry(incorrect_cards, new_cards)
                 carry_forward_cards.extend(unique_incorrect)
                 
                 if carry_forward_cards:
@@ -353,37 +409,9 @@ class LearnSimulator:
             recently_practiced = set()
 
             while True:
-                # Select hardest cards from ALL cards (since all cards can be practiced in stages 2-5)
-                # Sort by ease (lowest = most difficult) and take up to 8 hardest cards
-                hardest_cards = sorted(self.cards, key=lambda c: c.ease)[:8]
-
-                # Remaining candidates (excluding hardest)
-                remaining_candidates = [c for c in self.cards if c not in hardest_cards]
-
-                if not remaining_candidates:
-                    current_set = hardest_cards
-                else:
-                    # choose up to 7 unpracticed or least recently practiced
-                    unpracticed = [c for c in remaining_candidates if c not in recently_practiced]
-                    if len(unpracticed) >= 7:
-                        random.shuffle(unpracticed)
-                        selected = unpracticed[:7]
-                    elif unpracticed:
-                        practiced = [c for c in remaining_candidates if c in recently_practiced]
-                        random.shuffle(practiced)
-                        needed = 7 - len(unpracticed)
-                        selected = unpracticed + practiced[:needed]
-                    else:
-                        recently_practiced.clear()
-                        random.shuffle(remaining_candidates)
-                        selected = remaining_candidates[:7]
-
-                    current_set = []
-                    seen = set()
-                    for c in selected + hardest_cards:
-                        if c not in seen:
-                            current_set.append(c)
-                            seen.add(c)
+                current_set, hardest_cards = self._build_randomized_review_set(
+                    recently_practiced
+                )
 
                 if not current_set:
                     print("All cards completed! Excellent work!")
@@ -399,8 +427,8 @@ class LearnSimulator:
                 if set_results is None:  # User pressed ESC
                     return
                 
-                set_completed_cards, incorrect_cards = set_results
-                if set_completed_cards is None:
+                completed_cards, _incorrect_cards = set_results
+                if completed_cards is None:
                     return
 
                 for card in current_set:
@@ -431,13 +459,12 @@ class LearnSimulator:
         correct_count = 0
         incorrect_count = 0
         hint_count = 0
-        
+
         for i, card in enumerate(card_set, 1):
             print(f"Card {i}/{len(card_set)}")
-            
+
             # Determine learning stage based on repetitions and easiness rating
             current_stage = None
-            response_time = None
             if card.repetitions == 0 or card.ease < 2.0:
                 # Stage 1: Show question and answer (first time or very difficult)
                 print(f"[STAGE 1 - REVIEW MODE]")
@@ -493,11 +520,9 @@ class LearnSimulator:
                 return None
             
             # Update card based on performance and track statistics
-            was_correct = False
             if correct_answer == "hint_correct":
                 q = 3  # Reduced score for correct answer with hint
                 print(f"{Colors.YELLOW}✓ Correct (with hint)!{Colors.RESET}")
-                was_correct = True
                 correct_count += 1
                 hint_count += 1
             elif isinstance(correct_answer, tuple) and correct_answer[0] == "partial":
@@ -506,7 +531,6 @@ class LearnSimulator:
                 q = 1 + (partial_score * 4)  # Scale to 1-5 range
                 print(f"{Colors.YELLOW}◐ Partial Credit ({int(partial_score * 100)}%)!{Colors.RESET}")
                 if partial_score >= 0.5:
-                    was_correct = True
                     correct_count += 1
                 else:
                     incorrect_cards.append(card)
@@ -514,7 +538,6 @@ class LearnSimulator:
             elif correct_answer:
                 q = 5  # Perfect recall for correct answer
                 safe_print(f"{Colors.GREEN}✓ Correct!{Colors.RESET}")
-                was_correct = True
                 correct_count += 1
             else:
                 q = 1  # Poor recall for incorrect answer
@@ -604,160 +627,94 @@ class LearnSimulator:
             while len(options) < count:
                 options.append(f"[Option {len(options) + 1}]")
             return options
-        
+
         return random.sample(all_items, count)
-    
+
+    def _ask_multiple_choice(self, correct_item, wrong_items):
+        """Ask a five-option vocabulary question with optional hint support."""
+        options = wrong_items[:4]
+        correct_index = random.randint(1, len(options) + 1)
+        options.insert(correct_index - 1, correct_item)
+
+        for i, option in enumerate(options, 1):
+            print(f"{i}. {option}")
+
+        start_time = time.time()
+        used_hint = False
+
+        while True:
+            print(f"Enter choice (1-{len(options)}), 'h' for hint, or ESC to stop:")
+            key = msvcrt.getch()
+            if key == b'\x1b':
+                print("\nSession stopped early. Saving progress...")
+                self.save_deck(self.filepath or "deck.csv")
+                return None, None
+
+            valid_keys = [str(i).encode() for i in range(1, len(options) + 1)]
+            if key in valid_keys:
+                response_time = time.time() - start_time
+                choice = int(key.decode())
+                correct = choice == correct_index
+                if correct and used_hint:
+                    print(f"{Colors.YELLOW}✓ Correct (with hint): {choice}. {correct_item}{Colors.RESET}")
+                    return "hint_correct", response_time
+                if correct:
+                    print(f"{Colors.GREEN}✓ Correct: {choice}. {correct_item}{Colors.RESET}")
+                    return True, response_time
+
+                print(f"{Colors.RED}✗ Incorrect! You selected: {choice}. {options[choice - 1]}{Colors.RESET}")
+                print(f"The correct answer was: {correct_index}. {correct_item}")
+                return False, response_time
+
+            if key.lower() == b'h' and not used_hint:
+                wrong_indices = [
+                    i for i in range(len(options))
+                    if i != (correct_index - 1)
+                ]
+                indices_to_remove = random.sample(
+                    wrong_indices, min(2, len(wrong_indices))
+                )
+                for idx in sorted(indices_to_remove, reverse=True):
+                    options.pop(idx)
+
+                correct_index = options.index(correct_item) + 1
+                print("\nHint used! Here are the remaining options:")
+                for i, option in enumerate(options, 1):
+                    print(f"{i}. {option}")
+                used_hint = True
+                start_time = time.time()
+            elif key.lower() == b'h':
+                print("Hint already used for this question.")
+            else:
+                print(f"Invalid input. Enter 1-{len(options)}, 'h' for hint, or ESC.")
+
     def _quiz_term_to_definition(self, card):
         """Quiz mode: Show term, choose correct definition"""
         print(f"Term: {card.term}")
-        
+
         # Show formula if it exists
         if hasattr(card, 'formula') and card.formula:
             print(f"Formula: {card.formula}")
-            
+
         print("Choose the correct definition:")
-        
-        # Create options with better randomization
+
         correct_definition = card.definition
         wrong_definitions = self._get_random_options(correct_definition, "definition", 4)
-        
-        # Randomly place correct answer at any position (1-5)
-        correct_index = random.randint(1, 5)
-        options = wrong_definitions[:4]  # Take 4 wrong answers
-        options.insert(correct_index - 1, correct_definition)  # Insert correct at random position
-        
-        # Display options
-        for i, option in enumerate(options, 1):
-            print(f"{i}. {option}")
-        
-        # Get user input with timing
-        start_time = time.time()
-        used_hint = False
-        response_time = None
-        
-        while True:
-            print("Enter choice (1-5), 'h' for hint, or ESC to stop:")
-            key = msvcrt.getch()
-            if key == b'\x1b':  # ESC key
-                print("\nSession stopped early. Saving progress...")
-                self.save_deck(self.filepath or "deck.csv")
-                return None, None
-            elif key in [b'1', b'2', b'3', b'4', b'5']:
-                response_time = time.time() - start_time
-                choice = int(key.decode())
-                if choice <= len(options):
-                    # If hint was used, reduce score
-                    correct = choice == correct_index
-                    if correct and used_hint:
-                        print(f"{Colors.YELLOW}✓ Correct (with hint): {choice}. {correct_definition}{Colors.RESET}")
-                        return "hint_correct", response_time  # Special return value for reduced score
-                    elif correct:
-                        print(f"{Colors.GREEN}✓ Correct: {choice}. {correct_definition}{Colors.RESET}")
-                        return True, response_time
-                    else:
-                        print(f"{Colors.RED}✗ Incorrect! You selected: {choice}. {options[choice-1]}{Colors.RESET}")
-                        print(f"The correct answer was: {correct_index}. {correct_definition}")
-                        return False, response_time
-                else:
-                    print(f"Invalid choice. Enter 1-{len(options)}.")
-            elif key.lower() == b'h' and not used_hint:
-                # Remove 2 wrong options randomly
-                wrong_indices = [i for i in range(len(options)) if i != (correct_index - 1)]
-                indices_to_remove = random.sample(wrong_indices, min(2, len(wrong_indices)))
-                indices_to_remove.sort(reverse=True)  # Remove from end to avoid index issues
-                
-                for idx in indices_to_remove:
-                    options.pop(idx)
-                
-                # Update correct_index after removal
-                correct_index = options.index(correct_definition) + 1
-                
-                # Redisplay options
-                print("\nHint used! Here are the remaining options:")
-                for i, option in enumerate(options, 1):
-                    print(f"{i}. {option}")
-                used_hint = True
-                start_time = time.time()  # Restart timing after hint
-            elif key.lower() == b'h' and used_hint:
-                print("Hint already used for this question.")
-            else:
-                print("Invalid input. Enter 1-5, 'h' for hint, or ESC.")
-    
+        return self._ask_multiple_choice(correct_definition, wrong_definitions)
+
     def _quiz_definition_to_term(self, card):
         """Quiz mode: Show definition, choose correct term"""
         print(f"Definition: {card.definition}")
-        
+
         # Show formula if it exists
         if hasattr(card, 'formula') and card.formula:
             print(f"Formula: {card.formula}")
-            
+
         print("Choose the correct term:")
-        
-        # Create options with better randomization
+
         correct_term = card.term
         wrong_terms = self._get_random_options(correct_term, "term", 4)
-        
-        # Randomly place correct answer at any position (1-5)
-        correct_index = random.randint(1, 5)
-        options = wrong_terms[:4]  # Take 4 wrong answers
-        options.insert(correct_index - 1, correct_term)  # Insert correct at random position
-        
-        # Display options
-        for i, option in enumerate(options, 1):
-            print(f"{i}. {option}")
-        
-        # Get user input with timing
-        start_time = time.time()
-        used_hint = False
-        response_time = None
-        
-        while True:
-            print("Enter choice (1-5), 'h' for hint, or ESC to stop:")
-            key = msvcrt.getch()
-            if key == b'\x1b':  # ESC key
-                print("\nSession stopped early. Saving progress...")
-                self.save_deck(self.filepath or "deck.csv")
-                return None, None
-            elif key in [b'1', b'2', b'3', b'4', b'5']:
-                response_time = time.time() - start_time
-                choice = int(key.decode())
-                if choice <= len(options):
-                    # If hint was used, reduce score
-                    correct = choice == correct_index
-                    if correct and used_hint:
-                        print(f"{Colors.YELLOW}✓ Correct (with hint): {choice}. {correct_term}{Colors.RESET}")
-                        return "hint_correct", response_time  # Special return value for reduced score
-                    elif correct:
-                        print(f"{Colors.GREEN}✓ Correct: {choice}. {correct_term}{Colors.RESET}")
-                        return True, response_time
-                    else:
-                        print(f"{Colors.RED}✗ Incorrect! You selected: {choice}. {options[choice-1]}{Colors.RESET}")
-                        print(f"The correct answer was: {correct_index}. {correct_term}")
-                        return False, response_time
-                else:
-                    print(f"Invalid choice. Enter 1-{len(options)}.")
-            elif key.lower() == b'h' and not used_hint:
-                # Remove 2 wrong options randomly
-                wrong_indices = [i for i in range(len(options)) if i != (correct_index - 1)]
-                indices_to_remove = random.sample(wrong_indices, min(2, len(wrong_indices)))
-                indices_to_remove.sort(reverse=True)  # Remove from end to avoid index issues
-                
-                for idx in indices_to_remove:
-                    options.pop(idx)
-                
-                # Update correct_index after removal
-                correct_index = options.index(correct_term) + 1
-                
-                # Redisplay options
-                print("\nHint used! Here are the remaining options:")
-                for i, option in enumerate(options, 1):
-                    print(f"{i}. {option}")
-                used_hint = True
-                start_time = time.time()  # Restart timing after hint
-            elif key.lower() == b'h' and used_hint:
-                print("Hint already used for this question.")
-            else:
-                print("Invalid input. Enter 1-5, 'h' for hint, or ESC.")
+        return self._ask_multiple_choice(correct_term, wrong_terms)
 
     def _type_term_to_definition(self, card):
         """Phase 4: Show term, user types the correct definition (fuzzy match allowed)"""
@@ -769,7 +726,6 @@ class LearnSimulator:
 
         # Get user input with timing
         start_time = time.time()
-        response_time = None
 
         print("Type the correct definition (or press ESC to stop):")
         user_input = ""
@@ -815,7 +771,6 @@ class LearnSimulator:
 
         # Get user input with timing
         start_time = time.time()
-        response_time = None
 
         print("Type the correct term (or press ESC to stop):")
         user_input = ""
@@ -850,108 +805,6 @@ class LearnSimulator:
             print(f"\n{Colors.RED}✗ Incorrect! The correct term was: {card.term}{Colors.RESET}")
             return False, response_time
 
-    def _quiz_term_to_formula(self, card):
-        """Quiz mode: Show term, choose correct formula (for cards with formulas)"""
-        if not hasattr(card, 'formula') or not card.formula:
-            # Fallback to term_to_definition if no formula
-            return self._quiz_term_to_definition(card)
-            
-        print(f"Term: {card.term}")
-        print("Choose the correct formula:")
-        
-        # Create options with formulas from other cards
-        correct_formula = card.formula
-        wrong_formulas = []
-        
-        # Get formulas from other cards
-        for other_card in self.flashcards:
-            if (other_card != card and 
-                hasattr(other_card, 'formula') and 
-                other_card.formula and 
-                other_card.formula != correct_formula):
-                wrong_formulas.append(other_card.formula)
-        
-        # If we don't have enough formula options, add some generic ones
-        generic_formulas = [
-            "Rate × Principal × Time",
-            "(Final Value - Initial Value) / Initial Value",
-            "Present Value / (1 + r)^n",
-            "Cash Flow / Required Rate of Return",
-            "Assets - Liabilities"
-        ]
-        
-        for formula in generic_formulas:
-            if formula not in wrong_formulas and formula != correct_formula:
-                wrong_formulas.append(formula)
-            if len(wrong_formulas) >= 4:
-                break
-        
-        # Ensure we have at least 4 options
-        while len(wrong_formulas) < 4:
-            wrong_formulas.append(f"Formula Option {len(wrong_formulas) + 1}")
-        
-        # Randomly place correct answer at any position (1-5)
-        correct_index = random.randint(1, 5)
-        options = wrong_formulas[:4]  # Take 4 wrong answers
-        options.insert(correct_index - 1, correct_formula)  # Insert correct at random position
-        
-        # Display options
-        for i, option in enumerate(options, 1):
-            print(f"{i}. {option}")
-        
-        # Get user input with timing
-        start_time = time.time()
-        used_hint = False
-        response_time = None
-        
-        while True:
-            print("Enter choice (1-5), 'h' for hint, or ESC to stop:")
-            key = msvcrt.getch()
-            if key == b'\x1b':  # ESC key
-                print("\nSession stopped early. Saving progress...")
-                self.save_deck(self.filepath or "deck.csv")
-                return None, None
-            elif key in [b'1', b'2', b'3', b'4', b'5']:
-                response_time = time.time() - start_time
-                choice = int(key.decode())
-                if choice <= len(options):
-                    # If hint was used, reduce score
-                    correct = choice == correct_index
-                    if correct and used_hint:
-                        print(f"{Colors.YELLOW}✓ Correct (with hint): {choice}. {correct_formula}{Colors.RESET}")
-                        return "hint_correct", response_time  # Special return value for reduced score
-                    elif correct:
-                        print(f"{Colors.GREEN}✓ Correct: {choice}. {correct_formula}{Colors.RESET}")
-                        return True, response_time
-                    else:
-                        print(f"{Colors.RED}✗ Incorrect! You selected: {choice}. {options[choice-1]}{Colors.RESET}")
-                        print(f"The correct answer was: {correct_index}. {correct_formula}")
-                        return False, response_time
-                else:
-                    print(f"Invalid choice. Enter 1-{len(options)}.")
-            elif key.lower() == b'h' and not used_hint:
-                # Remove 2 wrong options randomly
-                wrong_indices = [i for i in range(len(options)) if i != (correct_index - 1)]
-                indices_to_remove = random.sample(wrong_indices, min(2, len(wrong_indices)))
-                indices_to_remove.sort(reverse=True)  # Remove from end to avoid index issues
-                
-                for idx in indices_to_remove:
-                    options.pop(idx)
-                
-                # Update correct_index after removal
-                correct_index = options.index(correct_formula) + 1
-                
-                # Redisplay options
-                print("\nHint used! Here are the remaining options:")
-                for i, option in enumerate(options, 1):
-                    print(f"{i}. {option}")
-                used_hint = True
-                start_time = time.time()  # Restart timing after hint
-            elif key.lower() == b'h' and used_hint:
-                print("Hint already used for this question.")
-            else:
-                print("Invalid input. Enter 1-5, 'h' for hint, or ESC.")
-    
     def _get_handler_for(self, card):
         """Select the appropriate question handler based on card.question_kind."""
         kind = card.question_kind
@@ -969,224 +822,3 @@ class LearnSimulator:
         """
         handler = self._get_handler_for(card)
         return handler.ask(self, card, allow_hints)
-
-    def _mcq_practice_mode_legacy(self, card, allow_hints=True):
-        """Original MCQ practice mode (retained as reference; unused)."""
-        print(f"Question: {card.question}")
-        
-        # Check if multiple answers are expected
-        is_multiple = card.has_multiple_correct_answers()
-        is_true_false = card.is_true_false_question()
-        
-        if is_multiple:
-            print("Choose ALL correct answers (multiple answers possible):")
-            if is_true_false:
-                print("Enter your answers separated by commas (e.g., '1,2'):")
-            else:
-                print("Enter your answers separated by commas (e.g., '1,3' or '2,4'):")
-        else:
-            if is_true_false:
-                print("Choose True or False:")
-            else:
-                print("Choose the correct answer:")
-        
-        # Get all options and available letters
-        options = card.get_all_options()
-        correct_answers_set = card.get_correct_answers_set()
-        available_letters = card.get_available_option_letters()
-        
-        # Randomize the order of options
-        shuffled_letters = available_letters.copy()
-        random.shuffle(shuffled_letters)
-        
-        # Display options in randomized order with numbers
-        for i, letter in enumerate(shuffled_letters, 1):
-            print(f"{i}. {options[letter]}")
-        
-        # Get user input with timing
-        start_time = time.time()
-        used_hint = False
-        response_time = None
-        max_option = len(shuffled_letters)
-        available_options = list(range(1, max_option + 1))
-        
-        while True:
-            hint_text = ", 'h' for hint" if allow_hints and not used_hint else ""
-            if is_multiple:
-                if is_true_false:
-                    print(f"Enter your choices (e.g., '1,2'){hint_text}, or ESC to stop:")
-                else:
-                    print(f"Enter your choices (e.g., '1,3' or '2'){hint_text}, or ESC to stop:")
-            else:
-                if is_true_false:
-                    print(f"Enter choice (1-2){hint_text}, or ESC to stop:")
-                else:
-                    print(f"Enter choice (1-{max_option}){hint_text}, or ESC to stop:")
-                
-            # For multiple answers, we need to read a string input
-            if is_multiple:
-                user_input = ""
-                while True:
-                    char = msvcrt.getch()
-                    if char == b'\x1b':  # ESC key
-                        print("\nSession stopped early. Saving progress...")
-                        self.save_deck(self.filepath or "deck.csv")
-                        return None, None
-                    elif char in [b'\r', b'\n']:  # Enter key
-                        break
-                    elif char == b'\x08':  # Backspace
-                        if user_input:
-                            user_input = user_input[:-1]
-                            print('\b \b', end='', flush=True)
-                    else:
-                        decoded_char = char.decode('utf-8', errors='ignore')
-                        user_input += decoded_char
-                        print(decoded_char, end='', flush=True)
-                
-                print()  # New line after input
-                
-                # Handle hint for multiple choice
-                if user_input.lower() == 'h' and allow_hints and not used_hint:
-                    # Remove some wrong options for hint
-                    wrong_numbers = [i+1 for i, letter in enumerate(shuffled_letters) 
-                                   if letter not in correct_answers_set and i+1 in available_options]
-                    numbers_to_remove = random.sample(wrong_numbers, min(max(1, len(wrong_numbers)//2), len(wrong_numbers)))
-                    available_options = [num for num in available_options if num not in numbers_to_remove]
-                    
-                    print("\nHint used! Here are the remaining options:")
-                    for num in available_options:
-                        letter = shuffled_letters[num - 1]
-                        print(f"{num}. {options[letter]}")
-                    used_hint = True
-                    start_time = time.time()
-                    continue
-                elif user_input.lower() == 'h' and (not allow_hints or used_hint):
-                    if not allow_hints:
-                        print("Hints not available at this level.")
-                    else:
-                        print("Hint already used for this question.")
-                    continue
-                
-                # Parse multiple selections - ORDER INDEPENDENT
-                # Supports formats: "1,3", "3,1", "1 3", "3 1", "1, 3", etc.
-                # All variations are treated as equivalent sets
-                try:
-                    # Parse input like "1,3,4" or "1 3 4" or "1, 3, 4" or "1,2" for True/False
-                    # Order doesn't matter - "1,3" and "3,1" produce same result
-                    selected_numbers = []
-                    for part in user_input.replace(',', ' ').split():
-                        num = int(part.strip())
-                        if 1 <= num <= max_option and num in available_options:
-                            selected_numbers.append(num)
-                    
-                    if not selected_numbers:
-                        print(f"Please enter valid option numbers (1-{max_option}).")
-                        continue
-                        
-                    response_time = time.time() - start_time
-                    selected_letters = [shuffled_letters[num - 1] for num in selected_numbers]
-                    
-                    # Calculate partial score
-                    score, is_perfect, feedback = card.calculate_partial_score(selected_letters)
-                    
-                    # Display results
-                    if is_perfect:
-                        if used_hint:
-                            safe_print(f"{Colors.YELLOW}✓ Perfect (with hint): {user_input}. Score: 100%{Colors.RESET}")
-                        else:
-                            safe_print(f"{Colors.GREEN}✓ Perfect: {user_input}. Score: 100%{Colors.RESET}")
-                        # Show explanation if available
-                        if hasattr(card, 'explanation') and card.explanation:
-                            safe_print(f"{Colors.BLUE}📖 Explanation: {card.explanation}{Colors.RESET}")
-                        return "hint_correct" if used_hint else True, response_time
-                    elif score > 0:
-                        score_percent = int(score * 100)
-                        color = Colors.YELLOW if score >= 0.5 else Colors.RED
-                        safe_print(f"{color}◐ Partial Credit: {user_input}. Score: {score_percent}%{Colors.RESET}")
-                        
-                        # Show detailed feedback
-                        if feedback['correctly_selected'] > 0:
-                            correct_nums = [shuffled_letters.index(ans) + 1 for ans in feedback['correct_answers'] if ans in selected_letters]
-                            safe_print(f"  ✓ Correct: {', '.join(map(str, correct_nums))}")
-                        if feedback['wrong_answers']:
-                            wrong_nums = [shuffled_letters.index(ans) + 1 for ans in feedback['wrong_answers']]
-                            safe_print(f"  ✗ Incorrect: {', '.join(map(str, wrong_nums))}")
-                        if feedback['missed_answers']:
-                            missed_nums = [shuffled_letters.index(ans) + 1 for ans in feedback['missed_answers']]
-                            safe_print(f"  ○ Missed: {', '.join(map(str, missed_nums))}")
-                        
-                        # Show explanation if available
-                        if hasattr(card, 'explanation') and card.explanation:
-                            safe_print(f"{Colors.BLUE}📖 Explanation: {card.explanation}{Colors.RESET}")
-                        
-                        # Return partial score as a special value
-                        return ("partial", score), response_time
-                    else:
-                        safe_print(f"{Colors.RED}✗ Incorrect: {user_input}. Score: 0%{Colors.RESET}")
-                        correct_nums = [shuffled_letters.index(ans) + 1 for ans in feedback['correct_answers']]
-                        print(f"The correct answers were: {', '.join(map(str, correct_nums))}")
-                        # Show explanation if available
-                        if hasattr(card, 'explanation') and card.explanation:
-                            safe_print(f"{Colors.BLUE}📖 Explanation: {card.explanation}{Colors.RESET}")
-                        return False, response_time
-                        
-                except ValueError:
-                    if is_true_false:
-                        print("Please enter valid numbers (1 or 2).")
-                    else:
-                        print(f"Please enter valid numbers separated by commas (1-{max_option}).")
-                    continue
-            else:
-                # Single answer mode (original logic)
-                key = msvcrt.getch()
-                if key == b'\x1b':  # ESC key
-                    print("\nSession stopped early. Saving progress...")
-                    self.save_deck(self.filepath or "deck.csv")
-                    return None, None
-                elif key in [b'1', b'2', b'3', b'4'] and int(key.decode()) <= max_option:
-                    choice_num = int(key.decode())
-                    if choice_num in available_options:
-                        response_time = time.time() - start_time
-                        choice_letter = shuffled_letters[choice_num - 1]
-                        
-                        if choice_letter in correct_answers_set:
-                            if used_hint:
-                                print(f"{Colors.YELLOW}✓ Correct (with hint): {choice_num}. {options[choice_letter]}{Colors.RESET}")
-                            else:
-                                print(f"{Colors.GREEN}✓ Correct: {choice_num}. {options[choice_letter]}{Colors.RESET}")
-                            # Show explanation if available
-                            if hasattr(card, 'explanation') and card.explanation:
-                                print(f"{Colors.BLUE}📖 Explanation: {card.explanation}{Colors.RESET}")
-                            return "hint_correct" if used_hint else True, response_time
-                        else:
-                            print(f"{Colors.RED}✗ Incorrect! You selected: {choice_num}. {options[choice_letter]}{Colors.RESET}")
-                            correct_nums = [shuffled_letters.index(ans) + 1 for ans in correct_answers_set]
-                            print(f"The correct answer was: {', '.join(map(str, correct_nums))}")
-                            # Show explanation if available
-                            if hasattr(card, 'explanation') and card.explanation:
-                                print(f"{Colors.BLUE}📖 Explanation: {card.explanation}{Colors.RESET}")
-                            return False, response_time
-                    else:
-                        print(f"Option {choice_num} not available.")
-                        
-                elif key.lower() == b'h' and allow_hints and not used_hint:
-                    # For single MCQ, show a hint by eliminating wrong options
-                    wrong_numbers = [i+1 for i, letter in enumerate(shuffled_letters) 
-                                   if letter not in correct_answers_set and i+1 in available_options]
-                    numbers_to_remove = random.sample(wrong_numbers, min(max(1, len(wrong_numbers)//2), len(wrong_numbers)))
-                    available_options = [num for num in available_options if num not in numbers_to_remove]
-                    
-                    print("\nHint used! Here are the remaining options:")
-                    for num in available_options:
-                        letter = shuffled_letters[num - 1]
-                        print(f"{num}. {options[letter]}")
-                    used_hint = True
-                    start_time = time.time()  # Restart timing after hint
-                    
-                elif key.lower() == b'h' and (not allow_hints or used_hint):
-                    if not allow_hints:
-                        print("Hints not available at this level.")
-                    else:
-                        print("Hint already used for this question.")
-                else:
-                    print("Invalid input. Enter 1-4, or ESC.")

@@ -54,4 +54,4 @@ For True/False questions:
 - Format is standardized: 1=True, 2=False across all True/False questions
 
 ## Storing Results 
-The results should be stored in the corresponding practice_decks folder. Multiple study sets are currently supported. 
+The results should be stored in the corresponding practice_decks folder. Multiple study sets are currently supported.

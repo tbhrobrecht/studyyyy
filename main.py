@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 # File: main.py
 
-import argparse
 import shutil
 import os
 import glob
@@ -20,19 +19,6 @@ def discover_templates():
         template_name = os.path.splitext(os.path.basename(file))[0]
         templates.append(template_name)
     return templates
-
-def discover_existing_decks():
-    """Find all existing practice decks"""
-    deck_dir = "practice_decks"
-    if not os.path.exists(deck_dir):
-        os.makedirs(deck_dir)
-        return []
-    
-    decks = []
-    for file in glob.glob(os.path.join(deck_dir, "*.csv")):
-        deck_name = os.path.splitext(os.path.basename(file))[0]
-        decks.append(deck_name)
-    return decks
 
 def get_deck_path_for_template(template_name):
     """Get the corresponding deck path for a template"""
@@ -86,17 +72,13 @@ def select_deck():
                     description = first_row.get('question', 'N/A') if first_row else 'Empty'
                 else:
                     description = first_row.get('term', 'N/A') if first_row else 'Empty'
-        except:
+        except (OSError, csv.Error):
             description = 'N/A'
-        
+
         # Handle Unicode characters for Windows console
-        try:
-            description_safe = description[:50] if description else 'N/A'
-            # Replace problematic Unicode characters
-            description_safe = description_safe.encode('ascii', 'replace').decode('ascii')
-        except:
-            description_safe = 'N/A'
-            
+        description_safe = (description[:50] if description else 'N/A')
+        description_safe = description_safe.encode('ascii', 'replace').decode('ascii')
+
         print(f"{i:<3} {template:<15} {format_display:<12} {status:<12} {description_safe}...")
     
     # Single template selection only
@@ -120,13 +102,19 @@ def main():
     # Create directories if they don't exist
     os.makedirs("practice_decks", exist_ok=True)
     os.makedirs("vocabulary_template", exist_ok=True)
-    
+
     # Select deck to practice
     selected_decks = select_deck()
-    
+    if not selected_decks:
+        return
+
     # Single deck practice
     print(f"\nStarting practice session with: {os.path.basename(selected_decks[0])}")
-    sim = LearnSimulator.load_deck(selected_decks[0])
+    try:
+        sim = LearnSimulator.load_deck(selected_decks[0])
+    except FileNotFoundError as exc:
+        print(f"Error: {exc}")
+        return
     sim.study_session()
     print(f"\nDeck saved to {selected_decks[0]}")
 

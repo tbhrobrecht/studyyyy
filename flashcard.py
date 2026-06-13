@@ -1,9 +1,12 @@
 from datetime import datetime, timedelta
-import math
 
 class Flashcard:
-    def __init__(self, term=None, definition=None, ease=2.5, interval=1, repetitions=0, last_review=None, formula=None, 
-                 question=None, option_a=None, option_b=None, option_c=None, option_d=None, correct_answer=None, explanation=None):
+    def __init__(
+        self, term=None, definition=None, ease=2.5, interval=1, repetitions=0,
+        last_review=None, formula=None, question=None, option_a=None,
+        option_b=None, option_c=None, option_d=None, correct_answer=None,
+        explanation=None,
+    ):
         # Vocabulary format fields
         self.term = term
         self.definition = definition
@@ -19,9 +22,13 @@ class Flashcard:
         
         # Handle multiple correct answers (can be 'a', 'a,b', 'a,c,d', etc.)
         if correct_answer and isinstance(correct_answer, str):
-            self.correct_answers = [ans.strip().lower() for ans in correct_answer.split(',')]
+            self.correct_answers = [
+                ans.strip().lower()
+                for ans in correct_answer.split(',')
+                if ans.strip()
+            ]
         else:
-            self.correct_answers = [correct_answer.lower()] if correct_answer else []
+            self.correct_answers = [str(correct_answer).lower()] if correct_answer else []
         
         # Keep backward compatibility
         self.correct_answer = correct_answer
@@ -42,11 +49,11 @@ class Flashcard:
         stage: Optional stage info for custom ease adjustments
         response_time: Time in seconds it took to answer (for ease adjustment)
         """
-        old_ease = self.ease  # Store old ease for debugging
-        
+        quality = max(0, min(5, float(quality)))
+
         if quality < 3:
-            # Reset repetition
-            self.repetitions = math.floor(self.repetitions / 2)
+            # Reset repetition after an incorrect answer.
+            self.repetitions = 0
             self.interval = 1
         else:
             # Increase repetition
@@ -61,9 +68,12 @@ class Flashcard:
         # Calculate time-based modifier for ease adjustment
         time_modifier = self._calculate_time_modifier(response_time) if response_time is not None else 1.0
         
-        # Standard SM-2 algorithm with time modification
-        base_ease_change = 0.1 - (5 - quality) * (0.08 + (5 - quality) * 0.02)
-        ease_change = 5 * base_ease_change * time_modifier
+        if stage == 2 and quality >= 4:
+            ease_change = 0.25 * time_modifier
+        else:
+            base_ease_change = 0.1 - (5 - quality) * (0.08 + (5 - quality) * 0.02)
+            ease_change = 5 * base_ease_change * time_modifier
+
         self.ease = max(1.3, self.ease + ease_change)
          
         self.last_review = datetime.now()
@@ -106,16 +116,18 @@ class Flashcard:
                 "correct_answer": self.correct_answer,
                 "explanation": self.explanation if hasattr(self, 'explanation') and self.explanation else "",
                 "ease": round(self.ease, 3),  # Round to 3 decimal places for precision
+                "interval": self.interval,
                 "repetitions": self.repetitions,
-                "last_review": self.last_review.strftime('%Y-%m-%d') if self.last_review else None
+                "last_review": self.last_review.isoformat() if self.last_review else None
             }
         else:  # vocabulary format
             result = {
                 "term": self.term,
                 "definition": self.definition,
                 "ease": round(self.ease, 3),  # Round to 3 decimal places for precision
+                "interval": self.interval,
                 "repetitions": self.repetitions,
-                "last_review": self.last_review.strftime('%Y-%m-%d') if self.last_review else None
+                "last_review": self.last_review.isoformat() if self.last_review else None
             }
             
             # Include formula if it exists
@@ -212,7 +224,10 @@ class Flashcard:
             
         # Convert to sets for order-independent comparison
         correct_set = self.get_correct_answers_set()
-        selected_set = set(selected_answers) if isinstance(selected_answers, list) else {selected_answers}
+        if isinstance(selected_answers, str):
+            selected_set = {selected_answers}
+        else:
+            selected_set = set(selected_answers)
         
         # Calculate score components
         total_correct = len(correct_set)
@@ -242,6 +257,5 @@ class Flashcard:
             'missed_answers': sorted(list(correct_set - selected_set)),
             'wrong_answers': sorted(list(selected_set - correct_set))
         }
-        
+
         return final_score, is_perfect, feedback_info
-            

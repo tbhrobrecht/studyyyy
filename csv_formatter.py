@@ -11,8 +11,8 @@ Output will be automatically saved to vocabulary_template/ directory with auto-i
 import csv
 import sys
 import os
-import re
-from typing import List, Dict, Tuple
+import random
+from typing import Dict, List, Optional
 
 class CSVFormatter:
     def __init__(self):
@@ -30,10 +30,21 @@ class CSVFormatter:
         # Check if it's already properly formatted MCQ
         required_mcq_columns = ['question', 'option_a', 'option_b', 'option_c', 'option_d', 'correct_answer']
         if all(col in row for col in required_mcq_columns):
-            # Check if the options are actually filled out
-            if (str(row.get('option_a') or '').strip() and str(row.get('option_b') or '').strip() and 
-                str(row.get('option_c') or '').strip() and str(row.get('option_d') or '').strip() and
-                str(row.get('correct_answer') or '').strip()):
+            options = {
+                'a': str(row.get('option_a') or '').strip(),
+                'b': str(row.get('option_b') or '').strip(),
+                'c': str(row.get('option_c') or '').strip(),
+                'd': str(row.get('option_d') or '').strip(),
+            }
+            available_letters = {letter for letter, value in options.items() if value}
+            correct_letters = {
+                answer.strip().lower()
+                for answer in str(row.get('correct_answer') or '').split(',')
+                if answer.strip()
+            }
+            if (str(row.get('question') or '').strip()
+                    and correct_letters
+                    and correct_letters.issubset(available_letters)):
                 return 'formatted_mcq'
         
         # Check for question + option_a format (answer in option_a column)
@@ -51,17 +62,17 @@ class CSVFormatter:
         # Check for comma-separated format in question column (like "question, answer")
         question_content = str(row.get('question') or '').strip()
         if ',' in question_content:
-            parts = question_content.split(',')
+            parts = question_content.split(',', 1)
             if len(parts) == 2:
                 question_part = parts[0].strip()
                 answer_part = parts[1].strip()
-                
+
                 # True/False: answer is 0 or 1
-                if answer_part in ['0', '1']:
+                if question_part and answer_part in ['0', '1']:
                     return 'comma_separated_tf'
-                
+
                 # Fill-in-blank: answer is text
-                if answer_part and answer_part not in ['0', '1']:
+                if question_part and answer_part and answer_part not in ['0', '1']:
                     return 'comma_separated_fill'
         
         # Check if it has question and answer columns
@@ -106,17 +117,16 @@ class CSVFormatter:
     def convert_fill_in_blank(self, question: str, answer: str) -> Dict:
         """Convert fill-in-blank to multiple choice format"""
         correct_answer = answer.strip()
-        
+
         # Generate plausible wrong answers based on the question context
         wrong_answers = self.generate_wrong_answers(question, correct_answer)
-        
+
         # Randomly place correct answer in one of the four positions
-        import random
         correct_position = random.choice(['a', 'b', 'c', 'd'])
-        
+
         options = {'a': '', 'b': '', 'c': '', 'd': ''}
         options[correct_position] = correct_answer
-        
+
         # Fill other positions with wrong answers
         remaining_positions = [pos for pos in ['a', 'b', 'c', 'd'] if pos != correct_position]
         for i, pos in enumerate(remaining_positions):
@@ -184,7 +194,6 @@ class CSVFormatter:
         # Fill remaining slots with random candidates
         while len(wrong_answers) < 3:
             if candidates:
-                import random
                 choice = random.choice(candidates)
                 if choice not in wrong_answers:
                     wrong_answers.append(choice)
@@ -194,7 +203,7 @@ class CSVFormatter:
         
         return wrong_answers[:3]  # Return exactly 3 wrong answers
     
-    def process_row(self, row: Dict, row_num: int) -> Dict:
+    def process_row(self, row: Dict, row_num: int) -> Optional[Dict]:
         """Process a single row and convert it to MCQ format"""
         row_type = self.detect_row_type(row)
         
@@ -284,6 +293,14 @@ class CSVFormatter:
     def convert_file(self, input_file: str, output_file: str):
         """Convert entire CSV file from raw format to MCQ format"""
         print(f"Converting {input_file} to {output_file}...")
+        self.converted_rows = []
+        self.conversion_stats = {
+            'total_rows': 0,
+            'true_false_converted': 0,
+            'fill_in_blank_converted': 0,
+            'already_formatted': 0,
+            'skipped': 0
+        }
         
         try:
             with open(input_file, 'r', encoding='utf-8') as infile:
@@ -313,7 +330,9 @@ class CSVFormatter:
             if self.converted_rows:
                 with open(output_file, 'w', newline='', encoding='utf-8') as outfile:
                     fieldnames = ['question', 'option_a', 'option_b', 'option_c', 'option_d', 'correct_answer']
-                    writer = csv.DictWriter(outfile, fieldnames=fieldnames)
+                    if any('explanation' in row for row in self.converted_rows):
+                        fieldnames.append('explanation')
+                    writer = csv.DictWriter(outfile, fieldnames=fieldnames, extrasaction='ignore')
                     writer.writeheader()
                     writer.writerows(self.converted_rows)
                 
