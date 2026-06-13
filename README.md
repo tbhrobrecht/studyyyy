@@ -17,8 +17,17 @@ Add MCQ template files (.csv file, with headers "question", "option_a", "option_
 - **Flexible Input**: Supports comma-separated, space-separated, or mixed formatting
 - **Dynamic Options**: Automatically detects 2-option (True/False) vs 4-option (regular MCQ) format
 
-## Run the Program 
+## Run the Program
 Open the terminal and run `python main.py` from the repository directory
+
+## Run the Web App
+Open the terminal and run:
+
+```bash
+.\.venv\Scripts\python.exe web_app.py --host 0.0.0.0 --port 8000
+```
+
+Then open `http://127.0.0.1:8000` on the laptop. To use it on a phone, keep the laptop and phone on the same Wi-Fi and open the phone URL printed by the server.
 
 ## MCQ Format Examples
 

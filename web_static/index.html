@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>studyyyy</title>
+    <link rel="stylesheet" href="/static/styles.css">
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="deck-pane" aria-label="Decks">
+        <div class="brand-row">
+          <div>
+            <h1>studyyyy</h1>
+            <p id="deck-count">Loading decks</p>
+          </div>
+          <button id="refresh-decks" class="icon-button" type="button" title="Refresh decks" aria-label="Refresh decks">&#8635;</button>
+        </div>
+
+        <div class="toolbar">
+          <label class="toggle-row">
+            <input id="shuffle-toggle" type="checkbox">
+            <span>Shuffle</span>
+          </label>
+        </div>
+
+        <div id="deck-list" class="deck-list" aria-live="polite"></div>
+      </aside>
+
+      <main class="study-pane">
+        <section id="empty-state" class="empty-state">
+          <div class="study-mark" aria-hidden="true"></div>
+          <h2>Select a deck</h2>
+          <p>Practice opens here and saves back to your local deck file.</p>
+        </section>
+
+        <section id="study-view" class="study-view hidden" aria-live="polite">
+          <div class="session-bar">
+            <div>
+              <p id="session-label" class="eyebrow"></p>
+              <h2 id="session-title"></h2>
+            </div>
+            <div class="session-actions">
+              <button id="new-set" class="secondary-button" type="button">New set</button>
+            </div>
+          </div>
+
+          <div class="progress-strip">
+            <div class="progress-track">
+              <div id="progress-fill" class="progress-fill"></div>
+            </div>
+            <span id="progress-text"></span>
+          </div>
+
+          <div id="stage-bars" class="stage-bars" aria-label="Stage distribution"></div>
+
+          <div class="study-surface">
+            <div class="question-meta">
+              <span id="stage-badge" class="stage-badge"></span>
+              <span id="mode-badge" class="mode-badge"></span>
+            </div>
+
+            <div id="question-wrap" class="question-wrap"></div>
+            <div id="answer-wrap" class="answer-wrap"></div>
+            <div id="option-list" class="option-list"></div>
+            <div id="typed-wrap" class="typed-wrap"></div>
+            <div id="study-actions" class="study-actions"></div>
+            <div id="feedback" class="feedback hidden"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script src="/static/app.js"></script>
+  </body>
+</html>

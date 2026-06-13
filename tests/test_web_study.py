@@ -1,0 +1,56 @@
+from flashcard import Flashcard
+from learn_simulator import LearnSimulator
+import web_study
+
+
+def use_temp_deck_dirs(tmp_path, monkeypatch):
+    template_dir = tmp_path / "vocabulary_template"
+    deck_dir = tmp_path / "practice_decks"
+    monkeypatch.setattr(web_study, "TEMPLATE_DIR", template_dir)
+    monkeypatch.setattr(web_study, "DECK_DIR", deck_dir)
+    template_dir.mkdir()
+    deck_dir.mkdir()
+    return template_dir, deck_dir
+
+
+def test_web_session_initializes_template_and_saves_review(tmp_path, monkeypatch):
+    template_dir, deck_dir = use_temp_deck_dirs(tmp_path, monkeypatch)
+    template_path = template_dir / "basics.csv"
+    LearnSimulator([Flashcard("Term", "Definition")]).save_deck(str(template_path))
+
+    session = web_study.StudySession.create("basics")
+    task = session.public_state()["task"]
+
+    assert task["mode"] == "review"
+    result = session.submit_answer({"remembered": True})
+
+    assert result["feedback"]["correct"] is True
+    saved = LearnSimulator.load_deck(str(deck_dir / "basics.csv"))
+    assert saved.cards[0].repetitions == 1
+    assert saved.cards[0].last_review is not None
+
+
+def test_web_session_scores_mcq_choice(tmp_path, monkeypatch):
+    _template_dir, deck_dir = use_temp_deck_dirs(tmp_path, monkeypatch)
+    deck_path = deck_dir / "quiz.csv"
+    card = Flashcard(
+        question="Pick one",
+        option_a="Wrong",
+        option_b="Right",
+        option_c="Also wrong",
+        option_d="Nope",
+        correct_answer="b",
+        ease=2.5,
+        repetitions=1,
+    )
+    LearnSimulator([card]).save_deck(str(deck_path))
+
+    session = web_study.StudySession.create("quiz")
+    task = session.public_state()["task"]
+    correct_id = next(iter(session.current_task["correctIds"]))
+    result = session.submit_answer({"selected": [correct_id]})
+
+    assert task["mode"] == "choice"
+    assert result["feedback"]["correct"] is True
+    saved = LearnSimulator.load_deck(str(deck_path))
+    assert saved.cards[0].repetitions == 2
