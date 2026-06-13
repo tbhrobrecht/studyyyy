@@ -25,6 +25,7 @@ let currentTask = null;
 let pendingTask = null;
 let selectedDeckName = null;
 let multiSelection = new Set();
+let answerSubmitting = false;
 
 const stageColors = ["#167c80", "#2d8a4d", "#b9841f", "#c75f4a", "#6d5fa8"];
 
@@ -226,14 +227,22 @@ function renderReviewTask(task) {
     <button class="primary-button hidden" type="button" id="remembered">Remembered</button>
     <button class="danger-button hidden" type="button" id="missed">Needs review</button>
   `;
-  document.querySelector("#show-answer").addEventListener("click", () => {
-    document.querySelector("#revealed-answer").classList.remove("hidden");
-    document.querySelector("#show-answer").classList.add("hidden");
-    document.querySelector("#remembered").classList.remove("hidden");
-    document.querySelector("#missed").classList.remove("hidden");
-  });
+  document.querySelector("#show-answer").addEventListener("click", revealReviewAnswer);
   document.querySelector("#remembered").addEventListener("click", () => submitAnswer({ remembered: true }));
   document.querySelector("#missed").addEventListener("click", () => submitAnswer({ remembered: false }));
+}
+
+function revealReviewAnswer() {
+  const revealedAnswer = document.querySelector("#revealed-answer");
+  const showAnswer = document.querySelector("#show-answer");
+  const remembered = document.querySelector("#remembered");
+  const missed = document.querySelector("#missed");
+
+  if (!revealedAnswer || !showAnswer || !remembered || !missed) return;
+  revealedAnswer.classList.remove("hidden");
+  showAnswer.classList.add("hidden");
+  remembered.classList.remove("hidden");
+  missed.classList.remove("hidden");
 }
 
 function renderChoiceTask(task) {
@@ -295,9 +304,14 @@ function renderTypedTask(task) {
     submitAnswer({ answer: input.value });
   });
   input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") submitAnswer({ answer: input.value });
+    if (event.key === "Enter") submitTypedAnswer();
   });
   input.focus();
+}
+
+function submitTypedAnswer() {
+  const input = document.querySelector("#typed-answer");
+  if (input) submitAnswer({ answer: input.value });
 }
 
 async function requestHint() {
@@ -316,6 +330,8 @@ async function requestHint() {
 
 async function submitAnswer(payload) {
   if (!currentSession?.id) return;
+  if (answerSubmitting) return;
+  answerSubmitting = true;
   disableStudyActions(true);
   try {
     const result = await api(`/api/sessions/${currentSession.id}/answer`, {
@@ -325,13 +341,22 @@ async function submitAnswer(payload) {
     currentSession = result.state;
     pendingTask = result.state.task;
     renderProgress(result.state.progress);
+    renderAnsweredState();
     renderFeedback(result.feedback, result.complete);
     await loadDecks();
   } catch (error) {
     showInlineError(error.message);
   } finally {
+    answerSubmitting = false;
     disableStudyActions(false);
   }
+}
+
+function renderAnsweredState() {
+  answerWrap.innerHTML = "";
+  optionList.innerHTML = "";
+  typedWrap.innerHTML = "";
+  studyActions.innerHTML = "";
 }
 
 function disableStudyActions(disabled) {
@@ -355,15 +380,22 @@ function renderFeedback(data, complete) {
     </div>
   `;
   document.querySelector("#continue-button").addEventListener("click", () => {
-    if (complete) {
-      renderComplete();
-    } else {
-      renderTask(pendingTask);
-    }
+    continueFromFeedback(complete);
   });
 }
 
+function continueFromFeedback(complete) {
+  if (complete) {
+    renderComplete();
+  } else {
+    clearFeedback();
+    renderTask(pendingTask);
+  }
+}
+
 function renderComplete() {
+  currentTask = null;
+  pendingTask = null;
   clearStudySurface();
   clearFeedback();
   stageBadge.textContent = "Done";
@@ -383,6 +415,90 @@ function renderComplete() {
   });
 }
 
+function keyboardTargetIsTextInput(event) {
+  const target = event.target;
+  if (!target) return false;
+  const tagName = target.tagName;
+  return (
+    target.isContentEditable ||
+    tagName === "INPUT" ||
+    tagName === "TEXTAREA" ||
+    tagName === "SELECT"
+  );
+}
+
+function feedbackIsVisible() {
+  return !feedback.classList.contains("hidden");
+}
+
+function handleStudyKeydown(event) {
+  if (event.repeat || !currentSession) return;
+
+  if (keyboardTargetIsTextInput(event)) {
+    return;
+  }
+
+  const key = event.key.toLowerCase();
+
+  if (feedbackIsVisible()) {
+    if (key === "enter" || key === " ") {
+      event.preventDefault();
+      const complete = currentSession.complete || !pendingTask;
+      continueFromFeedback(complete);
+    }
+    return;
+  }
+
+  if (!currentTask) {
+    if ((key === "enter" || key === " ") && selectedDeckName) {
+      event.preventDefault();
+      startSession(selectedDeckName);
+    }
+    return;
+  }
+
+  if (currentTask.mode === "review") {
+    const showAnswer = document.querySelector("#show-answer");
+    const answerIsHidden = showAnswer && !showAnswer.classList.contains("hidden");
+    if ((key === "enter" || key === " ") && answerIsHidden) {
+      event.preventDefault();
+      revealReviewAnswer();
+      return;
+    }
+    if (!answerIsHidden && (key === " " || key === "enter" || key === "1" || key === "y")) {
+      event.preventDefault();
+      submitAnswer({ remembered: true });
+      return;
+    }
+    if (!answerIsHidden && (key === "2" || key === "n")) {
+      event.preventDefault();
+      submitAnswer({ remembered: false });
+    }
+    return;
+  }
+
+  if (currentTask.mode === "choice") {
+    if (key === "h" && currentTask.allowHint) {
+      event.preventDefault();
+      requestHint();
+      return;
+    }
+
+    const optionNumber = Number.parseInt(key, 10);
+    const optionButtons = [...optionList.querySelectorAll("[data-option]")];
+    if (Number.isInteger(optionNumber) && optionNumber >= 1 && optionNumber <= optionButtons.length) {
+      event.preventDefault();
+      optionButtons[optionNumber - 1].click();
+      return;
+    }
+
+    if (currentTask.multi && key === "enter" && multiSelection.size) {
+      event.preventDefault();
+      submitAnswer({ selected: [...multiSelection] });
+    }
+  }
+}
+
 function showInlineError(message) {
   emptyState.classList.add("hidden");
   studyView.classList.remove("hidden");
@@ -397,5 +513,6 @@ refreshDecks.addEventListener("click", loadDecks);
 newSet.addEventListener("click", () => {
   if (selectedDeckName) startSession(selectedDeckName);
 });
+document.addEventListener("keydown", handleStudyKeydown);
 
 loadDecks();

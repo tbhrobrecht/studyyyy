@@ -30,6 +30,23 @@ def test_web_session_initializes_template_and_saves_review(tmp_path, monkeypatch
     assert saved.cards[0].last_review is not None
 
 
+def test_web_session_advances_to_next_prompt_after_answer(tmp_path, monkeypatch):
+    template_dir, _deck_dir = use_temp_deck_dirs(tmp_path, monkeypatch)
+    template_path = template_dir / "basics.csv"
+    cards = [
+        Flashcard("First", "Definition 1"),
+        Flashcard("Second", "Definition 2"),
+    ]
+    LearnSimulator(cards).save_deck(str(template_path))
+
+    session = web_study.StudySession.create("basics")
+    first_task = session.public_state()["task"]
+    result = session.submit_answer({"remembered": True})
+
+    assert first_task["prompt"] == "First"
+    assert result["state"]["task"]["prompt"] == "Second"
+
+
 def test_web_session_scores_mcq_choice(tmp_path, monkeypatch):
     _template_dir, deck_dir = use_temp_deck_dirs(tmp_path, monkeypatch)
     deck_path = deck_dir / "quiz.csv"
