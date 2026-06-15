@@ -1,6 +1,6 @@
 import csv
 import time
-from flashcard import Flashcard
+from flashcard import Flashcard, IMAGE_FIELDS
 import msvcrt
 import random
 import difflib
@@ -44,6 +44,10 @@ class LearnSimulator:
                 is_mcq = mcq_columns.issubset(set(fieldnames or []))
                 
                 for row in reader:
+                    image_values = {
+                        field: row.get(field) or None
+                        for field in IMAGE_FIELDS
+                    }
                     if is_mcq:
                         # MCQ format
                         cards.append(Flashcard(
@@ -57,7 +61,8 @@ class LearnSimulator:
                             ease=cls._parse_float(row.get('ease'), 2.5),
                             interval=cls._parse_int(row.get('interval'), 1),
                             repetitions=cls._parse_int(row.get('repetitions'), 0),
-                            last_review=row.get('last_review')
+                            last_review=row.get('last_review'),
+                            **image_values,
                         ))
                     else:
                         # Vocabulary format
@@ -70,21 +75,30 @@ class LearnSimulator:
                             interval=cls._parse_int(row.get('interval'), 1),
                             repetitions=cls._parse_int(row.get('repetitions'), 0),
                             last_review=row.get('last_review'),
-                            formula=formula  # Add formula support
+                            formula=formula,  # Add formula support
+                            **image_values,
                         ))
         except FileNotFoundError as exc:
             raise FileNotFoundError(f"Deck file not found: {filepath}") from exc
         return cls(cards, filepath)
 
+    def _image_fieldnames(self):
+        return [
+            field
+            for field in IMAGE_FIELDS
+            if any(getattr(card, field, None) for card in self.cards)
+        ]
+
     def save_deck(self, filepath):
         with open(filepath, 'w', newline='', encoding='utf-8') as f:
+            image_fieldnames = self._image_fieldnames()
             # Determine format based on first card
             if self.cards and self.cards[0].card_type == 'mcq':
                 fieldnames = [
                     'question', 'option_a', 'option_b', 'option_c',
                     'option_d', 'correct_answer', 'explanation', 'ease',
                     'interval', 'repetitions', 'last_review'
-                ]
+                ] + image_fieldnames
             else:
                 # Check if any cards have formulas to determine fieldnames
                 has_formulas = any(hasattr(card, 'formula') and card.formula for card in self.cards)
@@ -93,12 +107,12 @@ class LearnSimulator:
                     fieldnames = [
                         'term', 'definition', 'formula', 'ease', 'interval',
                         'repetitions', 'last_review'
-                    ]
+                    ] + image_fieldnames
                 else:
                     fieldnames = [
                         'term', 'definition', 'ease', 'interval',
                         'repetitions', 'last_review'
-                    ]
+                    ] + image_fieldnames
                 
             writer = csv.DictWriter(f, fieldnames=fieldnames)
             writer.writeheader()

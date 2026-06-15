@@ -52,6 +52,10 @@ class WebStudyHandler(BaseHTTPRequestHandler):
             self._send_static(path.removeprefix("/static/"))
             return
 
+        if path.startswith("/media/"):
+            self._send_media(path.removeprefix("/media/"))
+            return
+
         self._send_static("index.html")
 
     def do_POST(self):
@@ -136,6 +140,31 @@ class WebStudyHandler(BaseHTTPRequestHandler):
 
         body = requested.read_bytes()
         content_type = mimetypes.guess_type(str(requested))[0] or "application/octet-stream"
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_media(self, relative_path):
+        requested = (ROOT_DIR / unquote(relative_path)).resolve()
+        try:
+            requested.relative_to(ROOT_DIR.resolve())
+        except ValueError:
+            self.send_error(404)
+            return
+
+        if not requested.exists() or not requested.is_file():
+            self.send_error(404)
+            return
+
+        content_type = mimetypes.guess_type(str(requested))[0] or ""
+        if not content_type.startswith("image/"):
+            self.send_error(404)
+            return
+
+        body = requested.read_bytes()
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))

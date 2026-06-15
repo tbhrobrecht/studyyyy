@@ -1,11 +1,24 @@
 from datetime import datetime, timedelta
 
+
+IMAGE_FIELDS = (
+    "question_image",
+    "answer_image",
+    "explanation_image",
+    "option_a_image",
+    "option_b_image",
+    "option_c_image",
+    "option_d_image",
+)
+
 class Flashcard:
     def __init__(
         self, term=None, definition=None, ease=2.5, interval=1, repetitions=0,
         last_review=None, formula=None, question=None, option_a=None,
         option_b=None, option_c=None, option_d=None, correct_answer=None,
-        explanation=None,
+        explanation=None, question_image=None, answer_image=None,
+        explanation_image=None, option_a_image=None, option_b_image=None,
+        option_c_image=None, option_d_image=None,
     ):
         # Vocabulary format fields
         self.term = term
@@ -19,6 +32,15 @@ class Flashcard:
         self.option_c = option_c
         self.option_d = option_d
         self.explanation = explanation  # Add explanation for MCQ questions
+
+        # Optional image references. These are paths/URLs, not binary image data.
+        self.question_image = question_image or None
+        self.answer_image = answer_image or None
+        self.explanation_image = explanation_image or None
+        self.option_a_image = option_a_image or None
+        self.option_b_image = option_b_image or None
+        self.option_c_image = option_c_image or None
+        self.option_d_image = option_d_image or None
         
         # Handle multiple correct answers (can be 'a', 'a,b', 'a,c,d', etc.)
         if correct_answer and isinstance(correct_answer, str):
@@ -133,6 +155,11 @@ class Flashcard:
             # Include formula if it exists
             if hasattr(self, 'formula') and self.formula:
                 result["formula"] = self.formula
+
+        for field in IMAGE_FIELDS:
+            value = getattr(self, field, None)
+            if value:
+                result[field] = value
                 
         return result
     
@@ -170,6 +197,18 @@ class Flashcard:
             # Filter out empty/None options for True/False questions
             return {k: v for k, v in options.items() if v is not None and str(v).strip()}
         return None
+
+    def get_option_images(self):
+        """Get image references for MCQ options, keyed by option letter."""
+        if self.card_type != 'mcq':
+            return {}
+        images = {
+            'a': self.option_a_image,
+            'b': self.option_b_image,
+            'c': self.option_c_image,
+            'd': self.option_d_image,
+        }
+        return {key: value for key, value in images.items() if value}
     
     @property
     def question_kind(self):

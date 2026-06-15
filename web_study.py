@@ -5,6 +5,7 @@ import shutil
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import quote
 
 from deck_manager import detect_deck_format
 from flashcard import Flashcard
@@ -14,6 +15,40 @@ from learn_simulator import LearnSimulator
 ROOT_DIR = Path(__file__).resolve().parent
 TEMPLATE_DIR = ROOT_DIR / "vocabulary_template"
 DECK_DIR = ROOT_DIR / "practice_decks"
+
+
+def _media_url(reference):
+    value = str(reference or "").strip()
+    if not value:
+        return None
+
+    if value.startswith(("http://", "https://", "data:image/")):
+        return value
+    if value.startswith(("/media/", "/static/")):
+        return value
+
+    candidate = Path(value)
+    if candidate.is_absolute():
+        try:
+            relative_path = candidate.resolve().relative_to(ROOT_DIR)
+        except ValueError:
+            return None
+    else:
+        relative_path = Path(value.replace("\\", "/"))
+
+    if ".." in relative_path.parts:
+        return None
+
+    return f"/media/{quote(relative_path.as_posix(), safe='/')}"
+
+
+def _card_media(card):
+    media = {
+        "question": _media_url(getattr(card, "question_image", None)),
+        "answer": _media_url(getattr(card, "answer_image", None)),
+        "explanation": _media_url(getattr(card, "explanation_image", None)),
+    }
+    return {key: value for key, value in media.items() if value}
 
 
 def ensure_app_dirs():
@@ -270,6 +305,7 @@ class StudySession:
             "allowHint": stage in (2, 3),
             "formula": card.formula if getattr(card, "formula", None) else None,
             "explanation": card.explanation if getattr(card, "explanation", None) else "",
+            "media": _card_media(card),
         }
 
         if stage == 1:
@@ -293,7 +329,11 @@ class StudySession:
             letters = card.get_available_option_letters()
             shuffled = letters if card.question_kind == "tf" else random.sample(letters, len(letters))
             option_list = [
-                {"id": letter, "label": options[letter]}
+                {
+                    "id": letter,
+                    "label": options[letter],
+                    "image": _media_url(card.get_option_images().get(letter)),
+                }
                 for letter in shuffled
             ]
             return {
@@ -427,6 +467,11 @@ class StudySession:
                 "usedHint": used_hint,
                 "answer": task.get("answer"),
                 "explanation": task.get("explanation") or "",
+                "media": {
+                    key: value
+                    for key, value in task.get("media", {}).items()
+                    if key in {"answer", "explanation"}
+                },
                 "ease": round(card.ease, 2),
                 "interval": card.interval,
             },

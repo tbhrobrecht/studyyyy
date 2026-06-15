@@ -8,6 +8,21 @@ Add the template file (.csv file, with headers "term", "definition", (and, if ap
 ### Multiple Choice Questions (MCQ)
 Add MCQ template files (.csv file, with headers "question", "option_a", "option_b", "option_c", "option_d", "correct_answer") to the vocabulary_template
 
+### Images
+Cards can include optional image columns. Store image files in the project, for example under `practice_decks/media/`, and put the relative path in the CSV.
+
+Supported columns:
+- `question_image`
+- `answer_image`
+- `explanation_image`
+- `option_a_image`, `option_b_image`, `option_c_image`, `option_d_image`
+
+Example:
+```csv
+term,definition,question_image,answer_image
+Neuron,A signal-processing cell,practice_decks/media/neuron.png,practice_decks/media/neuron_labeled.png
+```
+
 #### MCQ Features:
 - **Single Answer MCQs**: Set `correct_answer` to a single letter (e.g., "a")
 - **Multi-Answer MCQs**: Set `correct_answer` to comma-separated letters (e.g., "a,c" or "b,d")

@@ -38,6 +38,15 @@ function escapeHtml(value) {
     .replaceAll("'", "&#039;");
 }
 
+function mediaImage(url, className = "card-media") {
+  if (!url) return "";
+  return `
+    <figure class="${className}">
+      <img src="${escapeHtml(url)}" alt="">
+    </figure>
+  `;
+}
+
 async function api(path, options = {}) {
   const response = await fetch(path, {
     headers: { "Content-Type": "application/json" },
@@ -178,6 +187,7 @@ function renderTask(task) {
   questionWrap.innerHTML = `
     <span class="prompt-label">${promptLabel(task)}</span>
     <div class="prompt-text">${escapeHtml(task.prompt)}</div>
+    ${mediaImage(task.media?.question)}
     ${task.formula ? `<div class="formula-text">${escapeHtml(task.formula)}</div>` : ""}
   `;
 
@@ -221,7 +231,12 @@ function promptLabel(task) {
 }
 
 function renderReviewTask(task) {
-  answerWrap.innerHTML = `<div class="answer-box hidden" id="revealed-answer">${escapeHtml(task.answer)}</div>`;
+  answerWrap.innerHTML = `
+    <div class="answer-box hidden" id="revealed-answer">
+      <div>${escapeHtml(task.answer)}</div>
+      ${mediaImage(task.media?.answer)}
+    </div>
+  `;
   studyActions.innerHTML = `
     <button class="secondary-button" type="button" id="show-answer">Show answer</button>
     <button class="primary-button hidden" type="button" id="remembered">Remembered</button>
@@ -248,7 +263,8 @@ function revealReviewAnswer() {
 function renderChoiceTask(task) {
   optionList.innerHTML = task.options.map((option) => `
     <button class="option-button" type="button" data-option="${escapeHtml(option.id)}">
-      ${escapeHtml(option.label)}
+      <span class="option-label">${escapeHtml(option.label)}</span>
+      ${mediaImage(option.image, "option-media")}
     </button>
   `).join("");
 
@@ -373,7 +389,9 @@ function renderFeedback(data, complete) {
     <h3>${status}</h3>
     <p class="feedback-detail">Next interval: ${data.interval} day${data.interval === 1 ? "" : "s"} · Ease: ${data.ease}</p>
     <p><strong>Answer:</strong> ${escapeHtml(data.answer)}</p>
+    ${mediaImage(data.media?.answer)}
     ${data.explanation ? `<p><strong>Explanation:</strong> ${escapeHtml(data.explanation)}</p>` : ""}
+    ${mediaImage(data.media?.explanation)}
     ${data.similarity !== null && data.similarity !== undefined ? `<p class="feedback-detail">Similarity: ${Math.round(data.similarity * 100)}%</p>` : ""}
     <div class="study-actions">
       <button class="primary-button" type="button" id="continue-button">${complete ? "Finish" : "Continue"}</button>

@@ -386,6 +386,26 @@ h2 {
   overflow-wrap: anywhere;
 }
 
+.card-media,
+.option-media {
+  margin: 0;
+}
+
+.card-media img,
+.option-media img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid #dfe7e2;
+  border-radius: 8px;
+  background: #f8fbf9;
+  object-fit: contain;
+}
+
+.card-media img {
+  max-height: 360px;
+}
+
 .answer-wrap {
   margin-bottom: 18px;
 }
@@ -407,6 +427,8 @@ h2 {
 }
 
 .option-button {
+  display: grid;
+  gap: 10px;
   width: 100%;
   min-height: 54px;
   padding: 12px 14px;
@@ -415,6 +437,14 @@ h2 {
   color: var(--ink);
   text-align: left;
   overflow-wrap: anywhere;
+}
+
+.option-label {
+  min-width: 0;
+}
+
+.option-media img {
+  max-height: 220px;
 }
 
 .option-button.selected {

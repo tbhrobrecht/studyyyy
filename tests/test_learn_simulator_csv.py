@@ -65,3 +65,28 @@ def test_save_load_deck_with_formula(tmp_path):
     # Load back using class method
     loaded = LearnSimulator.load_deck(str(p))
     assert any(c.formula == 'x = y + 1' for c in loaded.cards)
+
+
+def test_save_load_deck_with_images(tmp_path):
+    cards = [
+        Flashcard(
+            'Neuron',
+            'A signal-processing cell',
+            question_image='practice_decks/media/neuron_prompt.png',
+            answer_image='practice_decks/media/neuron_answer.png',
+        )
+    ]
+    sim = LearnSimulator(cards)
+    p = tmp_path / 'deck.csv'
+    sim.save_deck(str(p))
+
+    with open(p, newline='', encoding='utf-8') as f:
+        reader = csv.DictReader(f)
+        assert 'question_image' in (reader.fieldnames or [])
+        assert 'answer_image' in (reader.fieldnames or [])
+        row = next(reader)
+        assert row['question_image'] == 'practice_decks/media/neuron_prompt.png'
+
+    loaded = LearnSimulator.load_deck(str(p))
+    assert loaded.cards[0].question_image == 'practice_decks/media/neuron_prompt.png'
+    assert loaded.cards[0].answer_image == 'practice_decks/media/neuron_answer.png'

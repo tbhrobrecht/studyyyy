@@ -71,3 +71,32 @@ def test_web_session_scores_mcq_choice(tmp_path, monkeypatch):
     assert result["feedback"]["correct"] is True
     saved = LearnSimulator.load_deck(str(deck_path))
     assert saved.cards[0].repetitions == 2
+
+
+def test_web_session_exposes_card_and_option_images(tmp_path, monkeypatch):
+    _template_dir, deck_dir = use_temp_deck_dirs(tmp_path, monkeypatch)
+    deck_path = deck_dir / "image_quiz.csv"
+    card = Flashcard(
+        question="Pick the labeled structure",
+        option_a="Axon",
+        option_b="Dendrite",
+        option_c="Nucleus",
+        option_d="Synapse",
+        correct_answer="a",
+        ease=2.5,
+        repetitions=1,
+        question_image="practice_decks/media/neuron.png",
+        answer_image="practice_decks/media/axon.png",
+        option_a_image="practice_decks/media/option_axon.png",
+    )
+    LearnSimulator([card]).save_deck(str(deck_path))
+
+    session = web_study.StudySession.create("image_quiz")
+    task = session.public_state()["task"]
+    option_a = next(option for option in task["options"] if option["id"] == "a")
+
+    assert task["media"]["question"] == "/media/practice_decks/media/neuron.png"
+    assert option_a["image"] == "/media/practice_decks/media/option_axon.png"
+
+    result = session.submit_answer({"selected": ["a"]})
+    assert result["feedback"]["media"]["answer"] == "/media/practice_decks/media/axon.png"
